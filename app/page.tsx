@@ -37,6 +37,7 @@ interface FleetUnit {
   counter_color?: number | null;
   contract_start: string | null;
   contract_end: string | null;
+  updated_by?: string | null;
 }
 
 const EMPTY_FORM = {
@@ -203,6 +204,7 @@ export default function FleetPage() {
         counter_total: Number(formData.counter_total),
         contract_start: formData.contract_start || null,
         contract_end: formData.contract_end || null,
+        updated_by: session?.user?.email || null,
       };
 
       const { error } = editingId
@@ -384,6 +386,11 @@ export default function FleetPage() {
                       <div className="text-xs text-slate-500">{unit.machine_model}</div>
                       {unit.location && (
                         <div className="text-[11px] text-slate-400 mt-0.5">{unit.location}</div>
+                      )}
+                      {unit.updated_by && (
+                        <div className="text-[10px] text-slate-400 mt-0.5">
+                          By: {unit.updated_by.split('@')[0]}
+                        </div>
                       )}
                     </td>
                     <td className="p-4">
