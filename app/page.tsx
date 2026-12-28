@@ -1,17 +1,17 @@
 'use client';
 
 import { useState, useEffect } from 'react';
-import { createClient } from '@supabase/supabase-js';
+import { createClient, type Session } from '@supabase/supabase-js';
 
-// Fallback dynamic Supabase client
-function getSupabase() {
-  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
-  const key =
-    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    'placeholder';
-  return createClient(url, key);
-}
+// Single shared Supabase client so auth session persists cleanly
+const supabaseUrl =
+  process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
+const supabaseKey =
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+  'placeholder';
+
+const supabase = createClient(supabaseUrl, supabaseKey);
 
 interface FleetUnit {
   id: string;
@@ -61,6 +61,15 @@ const EMPTY_FORM = {
 };
 
 export default function FleetPage() {
+  // Auth state
+  const [session, setSession] = useState<Session | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [signingIn, setSigningIn] = useState(false);
+
+  // Fleet state
   const [units, setUnits] = useState<FleetUnit[]>([]);
   const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
@@ -70,8 +79,44 @@ export default function FleetPage() {
   // Form State
   const [formData, setFormData] = useState(EMPTY_FORM);
 
+  // Check current login session on page load
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+      setAuthLoading(false);
+    });
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+
+    return () => subscription.unsubscribe();
+  }, []);
+
+  async function handleLogin(e: React.FormEvent) {
+    e.preventDefault();
+    setAuthError('');
+    setSigningIn(true);
+
+    const { error } = await supabase.auth.signInWithPassword({
+      email: email.trim(),
+      password,
+    });
+
+    if (error) {
+      setAuthError(error.message);
+    }
+    setSigningIn(false);
+  }
+
+  async function handleLogout() {
+    await supabase.auth.signOut();
+    setUnits([]);
+  }
+
   async function fetchUnits() {
-    const supabase = getSupabase();
     const { data, error } = await supabase
       .from('fleet_units')
       .select('*')
@@ -81,22 +126,27 @@ export default function FleetPage() {
     }
   }
 
+  // Only load data & subscribe when logged in
   useEffect(() => {
+    if (!session) return;
+
     fetchUnits();
 
-    // Supabase Realtime Subscription
-    const supabase = getSupabase();
     const channel = supabase
       .channel('realtime_fleet_units')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'fleet_units' }, () => {
-        fetchUnits();
-      })
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'fleet_units' },
+        () => {
+          fetchUnits();
+        }
+      )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, []);
+  }, [session]);
 
   function openAddModal() {
     setEditingId(null);
@@ -155,7 +205,6 @@ export default function FleetPage() {
         contract_end: formData.contract_end || null,
       };
 
-      const supabase = getSupabase();
       const { error } = editingId
         ? await supabase.from('fleet_units').update(payload).eq('id', editingId)
         : await supabase.from('fleet_units').insert([payload]);
@@ -178,7 +227,6 @@ export default function FleetPage() {
   async function handleDeleteUnit(id: string) {
     if (!confirm('Are you sure you want to delete this unit?')) return;
 
-    const supabase = getSupabase();
     const { error } = await supabase.from('fleet_units').delete().eq('id', id);
 
     if (error) {
@@ -208,6 +256,76 @@ export default function FleetPage() {
       u.machine_model?.toLowerCase().includes(search.toLowerCase())
   );
 
+  // Loading session screen
+  if (authLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F1F3F5]">
+        <p className="text-sm text-slate-600">Checking session...</p>
+      </div>
+    );
+  }
+
+  // Login Gate
+  if (!session) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F1F3F5] p-4 font-sans">
+        <form
+          onSubmit={handleLogin}
+          className="w-full max-w-sm bg-white rounded-xl shadow-md p-6 border border-slate-200 space-y-4"
+        >
+          <div className="text-center">
+            <h1 className="text-xl font-bold text-[#12315A]">MSC Fleet Monitor</h1>
+            <p className="text-xs text-slate-500 mt-1">
+              Sign in with your enrolled account
+            </p>
+          </div>
+
+          {authError && (
+            <p className="text-xs text-red-600 bg-red-50 p-2.5 rounded border border-red-200">
+              {authError}
+            </p>
+          )}
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Email
+            </label>
+            <input
+              type="email"
+              required
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1674C8]"
+              placeholder="name@company.com"
+            />
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              Password
+            </label>
+            <input
+              type="password"
+              required
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#1674C8]"
+              placeholder="••••••••"
+            />
+          </div>
+
+          <button
+            type="submit"
+            disabled={signingIn}
+            className="w-full py-2 text-sm font-semibold text-white bg-[#12315A] hover:bg-[#1674C8] rounded-lg transition-colors disabled:opacity-60"
+          >
+            {signingIn ? 'Signing in...' : 'Sign In'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
     <div className="min-h-screen bg-slate-50 p-8 font-sans">
       <div className="max-w-7xl mx-auto">
@@ -216,7 +334,7 @@ export default function FleetPage() {
             <h1 className="text-2xl font-bold text-slate-800">Fleet Monitor</h1>
             <p className="text-sm text-slate-500">Live operational overview of client units</p>
           </div>
-          <div className="flex gap-3">
+          <div className="flex gap-3 items-center">
             <input
               type="text"
               placeholder="Search client, serial, or model..."
@@ -229,6 +347,12 @@ export default function FleetPage() {
               className="bg-teal-600 hover:bg-teal-700 text-white font-medium px-4 py-2 rounded-lg text-sm"
             >
               + Add Unit
+            </button>
+            <button
+              onClick={handleLogout}
+              className="px-3.5 py-2 text-sm font-medium text-[#12315A] border border-slate-300 rounded-lg hover:bg-slate-100"
+            >
+              Sign Out
             </button>
           </div>
         </div>
