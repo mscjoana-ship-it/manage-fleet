@@ -1,352 +1,460 @@
 'use client';
 
-import { useEffect, useState } from 'react';
-import { getSupabase } from '@/lib/supabase';
+import { useState, useEffect } from 'react';
+import { createClient } from '@supabase/supabase-js';
 
-export interface Unit {
-  id?: string;
+// Fallback dynamic Supabase client
+function getSupabase() {
+  const url = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
+  const key =
+    process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY ||
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
+    'placeholder';
+  return createClient(url, key);
+}
+
+interface FleetUnit {
+  id: string;
   client_name: string;
   machine_model: string;
   serial_number: string;
   leasing_plan: string;
   location: string;
-  toner_percentage: number;
-  drum_life: number;
+  toner_percentage?: number | null;
+  toner_c: number | null;
+  toner_m: number | null;
+  toner_y: number | null;
+  toner_k: number | null;
+  drum_life?: number | null;
+  drum_c: number | null;
+  drum_m: number | null;
+  drum_y: number | null;
+  drum_k: number | null;
   error_code: string | null;
   counter_total: number;
+  contract_start: string | null;
+  contract_end: string | null;
 }
 
-export default function FleetDashboard() {
-  const [units, setUnits] = useState<Unit[]>([]);
+const EMPTY_FORM = {
+  client_name: '',
+  machine_model: '',
+  serial_number: '',
+  leasing_plan: 'Full Lease',
+  location: '',
+  toner_c: 100,
+  toner_m: 100,
+  toner_y: 100,
+  toner_k: 100,
+  drum_c: 100,
+  drum_m: 100,
+  drum_y: 100,
+  drum_k: 100,
+  error_code: '',
+  counter_total: 0,
+  contract_start: '',
+  contract_end: '',
+};
+
+export default function FleetPage() {
+  const [units, setUnits] = useState<FleetUnit[]>([]);
+  const [loading, setLoading] = useState(false);
   const [search, setSearch] = useState('');
   const [isModalOpen, setIsModalOpen] = useState(false);
-  const [loading, setLoading] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   // Form State
-  const [formData, setFormData] = useState<Unit>({
-    client_name: '',
-    machine_model: '',
-    serial_number: '',
-    leasing_plan: 'Full Lease',
-    location: '',
-    toner_percentage: 100,
-    drum_life: 100,
-    error_code: null,
-    counter_total: 0,
-  });
-
-  useEffect(() => {
-    fetchUnits();
-  }, []);
+  const [formData, setFormData] = useState(EMPTY_FORM);
 
   async function fetchUnits() {
     const supabase = getSupabase();
-    const { data, error } = await (supabase.from('fleet_units') as any)
+    const { data, error } = await supabase
+      .from('fleet_units')
       .select('*')
       .order('created_at', { ascending: false });
-
-    if (error) {
-      console.error('Supabase Error:', error.message);
-    } else if (data) {
-      setUnits(data as Unit[]);
+    if (!error && data) {
+      setUnits(data as FleetUnit[]);
     }
   }
 
-  async function handleAddUnit(e: React.FormEvent) {
+  useEffect(() => {
+    fetchUnits();
+
+    // Supabase Realtime Subscription
+    const supabase = getSupabase();
+    const channel = supabase
+      .channel('realtime_fleet_units')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'fleet_units' }, () => {
+        fetchUnits();
+      })
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, []);
+
+  function openAddModal() {
+    setEditingId(null);
+    setFormData(EMPTY_FORM);
+    setIsModalOpen(true);
+  }
+
+  function openEditModal(unit: FleetUnit) {
+    setEditingId(unit.id);
+    setFormData({
+      client_name: unit.client_name || '',
+      machine_model: unit.machine_model || '',
+      serial_number: unit.serial_number || '',
+      leasing_plan: unit.leasing_plan || 'Full Lease',
+      location: unit.location || '',
+      toner_c: unit.toner_c ?? unit.toner_percentage ?? 100,
+      toner_m: unit.toner_m ?? unit.toner_percentage ?? 100,
+      toner_y: unit.toner_y ?? unit.toner_percentage ?? 100,
+      toner_k: unit.toner_k ?? unit.toner_percentage ?? 100,
+      drum_c: unit.drum_c ?? unit.drum_life ?? 100,
+      drum_m: unit.drum_m ?? unit.drum_life ?? 100,
+      drum_y: unit.drum_y ?? unit.drum_life ?? 100,
+      drum_k: unit.drum_k ?? unit.drum_life ?? 100,
+      error_code: unit.error_code || '',
+      counter_total: unit.counter_total ?? 0,
+      contract_start: unit.contract_start || '',
+      contract_end: unit.contract_end || '',
+    });
+    setIsModalOpen(true);
+  }
+
+  async function handleSaveUnit(e: React.FormEvent) {
     e.preventDefault();
     setLoading(true);
 
-    const payload = {
-      client_name: formData.client_name,
-      machine_model: formData.machine_model,
-      serial_number: formData.serial_number,
-      leasing_plan: formData.leasing_plan,
-      location: formData.location,
-      toner_percentage: Number(formData.toner_percentage),
-      drum_life: Number(formData.drum_life),
-      error_code: formData.error_code || null,
-      counter_total: Number(formData.counter_total),
-    };
+    try {
+      const payload = {
+        client_name: formData.client_name,
+        machine_model: formData.machine_model,
+        serial_number: formData.serial_number,
+        leasing_plan: formData.leasing_plan,
+        location: formData.location,
+        toner_c: Number(formData.toner_c),
+        toner_m: Number(formData.toner_m),
+        toner_y: Number(formData.toner_y),
+        toner_k: Number(formData.toner_k),
+        drum_c: Number(formData.drum_c),
+        drum_m: Number(formData.drum_m),
+        drum_y: Number(formData.drum_y),
+        drum_k: Number(formData.drum_k),
+        error_code: formData.error_code.trim() || null,
+        counter_total: Number(formData.counter_total),
+        contract_start: formData.contract_start || null,
+        contract_end: formData.contract_end || null,
+      };
+
+      const supabase = getSupabase();
+      const { error } = editingId
+        ? await supabase.from('fleet_units').update(payload).eq('id', editingId)
+        : await supabase.from('fleet_units').insert([payload]);
+
+      if (error) {
+        alert(`Error ${editingId ? 'updating' : 'adding'} unit: ` + error.message);
+      } else {
+        setIsModalOpen(false);
+        setEditingId(null);
+        setFormData(EMPTY_FORM);
+        fetchUnits();
+      }
+    } catch (err: any) {
+      alert('An error occurred: ' + (err.message || err));
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleDeleteUnit(id: string) {
+    if (!confirm('Are you sure you want to delete this unit?')) return;
 
     const supabase = getSupabase();
-    const { error } = await (supabase.from('fleet_units') as any).insert([payload]);
-
-    setLoading(false);
+    const { error } = await supabase.from('fleet_units').delete().eq('id', id);
 
     if (error) {
-      alert('Error adding unit: ' + error.message);
+      alert('Error deleting unit: ' + error.message);
     } else {
-      setIsModalOpen(false);
-      setFormData({
-        client_name: '',
-        machine_model: '',
-        serial_number: '',
-        leasing_plan: 'Full Lease',
-        location: '',
-        toner_percentage: 100,
-        drum_life: 100,
-        error_code: null,
-        counter_total: 0,
-      });
       fetchUnits();
     }
   }
 
-  const filtered = units.filter(
+  function getContractStatus(contractEnd: string | null) {
+    if (!contractEnd) return { label: 'No Expiry Set', color: 'bg-gray-100 text-gray-500' };
+
+    const today = new Date();
+    const endDate = new Date(contractEnd);
+    const diffDays = Math.ceil((endDate.getTime() - today.getTime()) / (1000 * 60 * 60 * 24));
+
+    if (diffDays < 0) return { label: 'Expired', color: 'bg-red-100 text-red-700' };
+    if (diffDays <= 30)
+      return { label: `Expiring (${diffDays}d)`, color: 'bg-amber-100 text-amber-700 font-semibold' };
+    return { label: `Active (${diffDays}d left)`, color: 'bg-green-100 text-green-700' };
+  }
+
+  const filteredUnits = units.filter(
     (u) =>
-      (u.client_name || '').toLowerCase().includes(search.toLowerCase()) ||
-      (u.serial_number || '').toLowerCase().includes(search.toLowerCase()) ||
-      (u.machine_model || '').toLowerCase().includes(search.toLowerCase())
+      u.client_name?.toLowerCase().includes(search.toLowerCase()) ||
+      u.serial_number?.toLowerCase().includes(search.toLowerCase()) ||
+      u.machine_model?.toLowerCase().includes(search.toLowerCase())
   );
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900 p-8">
-      {/* Header */}
-      <header className="max-w-7xl mx-auto flex flex-col md:flex-row justify-between items-start md:items-center gap-4 mb-8">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Fleet Monitor</h1>
-          <p className="text-sm text-gray-500">Live operational overview of client units</p>
+    <div className="min-h-screen bg-slate-50 p-8 font-sans">
+      <div className="max-w-7xl mx-auto">
+        <div className="flex justify-between items-center mb-6">
+          <div>
+            <h1 className="text-2xl font-bold text-slate-800">Fleet Monitor</h1>
+            <p className="text-sm text-slate-500">Live operational overview of client units</p>
+          </div>
+          <div className="flex gap-3">
+            <input
+              type="text"
+              placeholder="Search client, serial, or model..."
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              className="px-4 py-2 border rounded-lg text-sm w-64 focus:outline-none focus:ring-2 focus:ring-teal-500"
+            />
+            <button
+              onClick={openAddModal}
+              className="bg-teal-600 hover:bg-teal-700 text-white font-medium px-4 py-2 rounded-lg text-sm"
+            >
+              + Add Unit
+            </button>
+          </div>
         </div>
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          <input
-            type="text"
-            placeholder="Search client, serial, or model..."
-            className="px-4 py-2 border rounded-md text-sm w-full md:w-64 shadow-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <button
-            onClick={() => setIsModalOpen(true)}
-            className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-medium text-sm rounded-md shadow-sm transition-colors whitespace-nowrap"
-          >
-            + Add Unit
-          </button>
-        </div>
-      </header>
 
-      {/* Main Table */}
-      <main className="max-w-7xl mx-auto bg-white border border-gray-200 rounded-lg shadow-sm overflow-hidden">
-        <table className="w-full text-left border-collapse">
-          <thead className="bg-gray-50 border-b border-gray-200 text-xs text-gray-500 uppercase tracking-wider">
-            <tr>
-              <th className="py-3 px-4">Client & Model</th>
-              <th className="py-3 px-4">Serial & Plan</th>
-              <th className="py-3 px-4">Location</th>
-              <th className="py-3 px-4">Toner %</th>
-              <th className="py-3 px-4">Drum Life %</th>
-              <th className="py-3 px-4">Counter</th>
-              <th className="py-3 px-4">Status</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100 text-sm">
-            {filtered.length === 0 ? (
-              <tr>
-                <td colSpan={7} className="py-8 text-center text-gray-500 text-sm">
-                  No machines found. Click <strong>"+ Add Unit"</strong> to add your first machine.
-                </td>
+        {/* Fleet Table */}
+        <div className="bg-white rounded-xl shadow-sm border border-slate-200 overflow-x-auto">
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr className="border-b border-slate-200 text-xs font-semibold text-slate-500 uppercase bg-slate-50">
+                <th className="p-4">Client & Model</th>
+                <th className="p-4">Serial & Plan</th>
+                <th className="p-4">Contract Status</th>
+                <th className="p-4">CMYK Toner %</th>
+                <th className="p-4">CMYK Drum %</th>
+                <th className="p-4">Counter</th>
+                <th className="p-4">Status</th>
+                <th className="p-4 text-right">Action</th>
               </tr>
-            ) : (
-              filtered.map((u, idx) => (
-                <tr key={u.id || idx} className="hover:bg-gray-50 transition-colors">
-                  <td className="py-4 px-4">
-                    <div className="font-semibold text-gray-900">{u.client_name}</div>
-                    <div className="text-xs text-gray-500">{u.machine_model}</div>
-                  </td>
-                  <td className="py-4 px-4">
-                    <div className="font-mono text-xs text-gray-700">{u.serial_number}</div>
-                    <span className="inline-block px-2 py-0.5 text-[10px] font-medium bg-gray-100 rounded text-gray-600 mt-1">
-                      {u.leasing_plan}
-                    </span>
-                  </td>
-                  <td className="py-4 px-4 text-gray-600">{u.location}</td>
-                  <td className="py-4 px-4">
-                    <ProgressBar value={u.toner_percentage} />
-                  </td>
-                  <td className="py-4 px-4">
-                    <ProgressBar value={u.drum_life} />
-                  </td>
-                  <td className="py-4 px-4 font-mono text-xs">{(u.counter_total || 0).toLocaleString()}</td>
-                  <td className="py-4 px-4">
-                    {u.error_code ? (
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-red-50 text-red-700 border border-red-200">
-                        Error: {u.error_code}
-                      </span>
-                    ) : u.toner_percentage <= 15 ? (
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-50 text-amber-700 border border-amber-200">
-                        Low Toner
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center px-2.5 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        Ready
-                      </span>
-                    )}
-                  </td>
-                </tr>
-              ))
-            )}
-          </tbody>
-        </table>
-      </main>
+            </thead>
+            <tbody className="divide-y divide-slate-100 text-sm">
+              {filteredUnits.map((unit) => {
+                const contract = getContractStatus(unit.contract_end);
+                const isReady = !unit.error_code || unit.error_code === 'Ready';
 
-      {/* Add Unit Modal */}
+                return (
+                  <tr key={unit.id} className="hover:bg-slate-50">
+                    <td className="p-4">
+                      <div className="font-semibold text-slate-800">{unit.client_name}</div>
+                      <div className="text-xs text-slate-500">{unit.machine_model}</div>
+                      {unit.location && (
+                        <div className="text-[11px] text-slate-400 mt-0.5">{unit.location}</div>
+                      )}
+                    </td>
+                    <td className="p-4">
+                      <div className="text-slate-700 font-mono text-xs">{unit.serial_number}</div>
+                      <span className="inline-block px-2 py-0.5 text-[10px] bg-slate-100 text-slate-600 rounded mt-1">
+                        {unit.leasing_plan}
+                      </span>
+                    </td>
+                    <td className="p-4">
+                      <span className={`px-2 py-1 rounded text-xs ${contract.color}`}>{contract.label}</span>
+                    </td>
+
+                    {/* Toner CMYK Mini Bars */}
+                    <td className="p-4">
+                      <div className="flex flex-col gap-1 w-28">
+                        {[
+                          { label: 'C', val: unit.toner_c ?? unit.toner_percentage ?? 0, color: 'bg-cyan-500' },
+                          { label: 'M', val: unit.toner_m ?? unit.toner_percentage ?? 0, color: 'bg-pink-500' },
+                          { label: 'Y', val: unit.toner_y ?? unit.toner_percentage ?? 0, color: 'bg-yellow-400' },
+                          { label: 'K', val: unit.toner_k ?? unit.toner_percentage ?? 0, color: 'bg-slate-800' },
+                        ].map((t) => (
+                          <div key={t.label} className="flex items-center gap-1.5 text-[11px]">
+                            <span className="w-3 font-semibold text-slate-600">{t.label}</span>
+                            <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                              <div className={`h-full ${t.color}`} style={{ width: `${t.val}%` }} />
+                            </div>
+                            <span className="w-7 text-right text-slate-500">{t.val}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+
+                    {/* Drum CMYK Mini Bars */}
+                    <td className="p-4">
+                      <div className="flex flex-col gap-1 w-28">
+                        {[
+                          { label: 'C', val: unit.drum_c ?? unit.drum_life ?? 100, color: 'bg-cyan-500' },
+                          { label: 'M', val: unit.drum_m ?? unit.drum_life ?? 100, color: 'bg-pink-500' },
+                          { label: 'Y', val: unit.drum_y ?? unit.drum_life ?? 100, color: 'bg-yellow-400' },
+                          { label: 'K', val: unit.drum_k ?? unit.drum_life ?? 100, color: 'bg-slate-800' },
+                        ].map((d) => (
+                          <div key={d.label} className="flex items-center gap-1.5 text-[11px]">
+                            <span className="w-3 font-semibold text-slate-600">{d.label}</span>
+                            <div className="flex-1 h-1.5 bg-slate-100 rounded-full overflow-hidden">
+                              <div className={`h-full ${d.color}`} style={{ width: `${d.val}%` }} />
+                            </div>
+                            <span className="w-7 text-right text-slate-500">{d.val}%</span>
+                          </div>
+                        ))}
+                      </div>
+                    </td>
+
+                    <td className="p-4 font-mono text-slate-700">{unit.counter_total?.toLocaleString() ?? 0}</td>
+
+                    {/* Status / Error Badge */}
+                    <td className="p-4">
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-xs font-medium border whitespace-nowrap ${
+                          isReady
+                            ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            : 'bg-red-50 text-red-700 border-red-200'
+                        }`}
+                      >
+                        {isReady ? 'Ready' : unit.error_code}
+                      </span>
+                    </td>
+
+                    {/* Action Buttons */}
+                    <td className="p-4 text-right whitespace-nowrap space-x-2">
+                      <button
+                        onClick={() => openEditModal(unit)}
+                        className="text-xs px-2.5 py-1 rounded border border-slate-200 hover:bg-slate-50 text-slate-700"
+                      >
+                        Edit
+                      </button>
+                      <button
+                        onClick={() => handleDeleteUnit(unit.id)}
+                        className="text-xs px-2.5 py-1 rounded border border-red-200 hover:bg-red-50 text-red-600"
+                      >
+                        Delete
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Add / Edit Unit Modal */}
       {isModalOpen && (
         <div className="fixed inset-0 bg-black/40 backdrop-blur-sm flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-xl max-w-lg w-full p-6 shadow-xl border border-gray-100">
-            <div className="flex justify-between items-center mb-6">
-              <h2 className="text-lg font-bold text-gray-900">Add New Machine Unit</h2>
-              <button
-                onClick={() => setIsModalOpen(false)}
-                className="text-gray-400 hover:text-gray-600 font-semibold text-lg"
-              >
-                ✕
-              </button>
-            </div>
-
-            <form onSubmit={handleAddUnit} className="space-y-4">
+          <div className="bg-white rounded-xl shadow-xl max-w-lg w-full p-6">
+            <h2 className="text-lg font-bold mb-4 text-slate-800">
+              {editingId ? 'Edit Machine Unit' : 'Add New Machine Unit'}
+            </h2>
+            <form onSubmit={handleSaveUnit} className="space-y-3">
               <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Client Name</label>
+                <label className="text-xs font-semibold text-slate-500 mb-1 block">Client Name</label>
                 <input
-                  type="text"
                   required
+                  type="text"
                   placeholder="e.g. Metro Speedcom Corp"
-                  className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                  className="w-full border p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
                   value={formData.client_name}
                   onChange={(e) => setFormData({ ...formData, client_name: e.target.value })}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Machine Model</label>
+                  <label className="text-xs font-semibold text-slate-500 mb-1 block">Machine Model</label>
                   <input
-                    type="text"
                     required
+                    type="text"
                     placeholder="e.g. Bizhub C360i"
-                    className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                    className="w-full border p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
                     value={formData.machine_model}
                     onChange={(e) => setFormData({ ...formData, machine_model: e.target.value })}
                   />
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Serial Number</label>
+                  <label className="text-xs font-semibold text-slate-500 mb-1 block">Serial Number</label>
                   <input
-                    type="text"
                     required
+                    type="text"
                     placeholder="e.g. SN-884920"
-                    className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none font-mono"
+                    className="w-full border p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
                     value={formData.serial_number}
                     onChange={(e) => setFormData({ ...formData, serial_number: e.target.value })}
                   />
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Leasing Plan</label>
-                  <select
-                    className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
-                    value={formData.leasing_plan}
-                    onChange={(e) => setFormData({ ...formData, leasing_plan: e.target.value })}
-                  >
-                    <option value="Full Lease">Full Lease</option>
-                    <option value="Cost-per-Page">Cost-per-Page</option>
-                    <option value="Rent-to-Own">Rent-to-Own</option>
-                    <option value="Short-term Rental">Short-term Rental</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Location / Department</label>
+                  <label className="text-xs font-semibold text-slate-500 mb-1 block">Location / Floor</label>
                   <input
                     type="text"
-                    required
-                    placeholder="e.g. Gilmore HQ - QC"
-                    className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
+                    placeholder="e.g. Main Office - Manila"
+                    className="w-full border p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
                     value={formData.location}
                     onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                   />
                 </div>
-              </div>
-
-              <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Toner %</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
-                    value={formData.toner_percentage}
-                    onChange={(e) => setFormData({ ...formData, toner_percentage: Number(e.target.value) })}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Drum Life %</label>
-                  <input
-                    type="number"
-                    min="0"
-                    max="100"
-                    className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
-                    value={formData.drum_life}
-                    onChange={(e) => setFormData({ ...formData, drum_life: Number(e.target.value) })}
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-700 mb-1">Initial Counter</label>
-                  <input
-                    type="number"
-                    min="0"
-                    className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none"
-                    value={formData.counter_total}
-                    onChange={(e) => setFormData({ ...formData, counter_total: Number(e.target.value) })}
-                  />
+                  <label className="text-xs font-semibold text-slate-500 mb-1 block">Leasing Plan</label>
+                  <select
+                    className="w-full border p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    value={formData.leasing_plan}
+                    onChange={(e) => setFormData({ ...formData, leasing_plan: e.target.value })}
+                  >
+                    <option value="Full Lease">Full Lease</option>
+                    <option value="Rent-to-Own">Rent-to-Own</option>
+                    <option value="Cost-per-Page">Cost-per-Page</option>
+                  </select>
                 </div>
               </div>
 
-              <div>
-                <label className="block text-xs font-medium text-gray-700 mb-1">Error Code (Optional)</label>
-                <input
-                  type="text"
-                  placeholder="Leave empty if operational (e.g. C-0204)"
-                  className="w-full border rounded-md px-3 py-2 text-sm focus:ring-2 focus:ring-teal-500 focus:outline-none uppercase"
-                  value={formData.error_code || ''}
-                  onChange={(e) => setFormData({ ...formData, error_code: e.target.value })}
-                />
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="text-xs font-semibold text-slate-500 mb-1 block">Contract Start</label>
+                  <input
+                    type="date"
+                    className="w-full border p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    value={formData.contract_start}
+                    onChange={(e) => setFormData({ ...formData, contract_start: e.target.value })}
+                  />
+                </div>
+                <div>
+                  <label className="text-xs font-semibold text-slate-500 mb-1 block">Contract End</label>
+                  <input
+                    type="date"
+                    className="w-full border p-2 rounded text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+                    value={formData.contract_end}
+                    onChange={(e) => setFormData({ ...formData, contract_end: e.target.value })}
+                  />
+                </div>
               </div>
 
-              <div className="flex justify-end gap-3 pt-4 border-t">
+              <div className="flex justify-end gap-2 pt-4">
                 <button
                   type="button"
                   onClick={() => setIsModalOpen(false)}
-                  className="px-4 py-2 border rounded-md text-sm font-medium text-gray-600 hover:bg-gray-50"
+                  className="px-4 py-2 border rounded-lg text-sm hover:bg-slate-50"
                 >
                   Cancel
                 </button>
                 <button
-                  type="submit"
                   disabled={loading}
-                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white text-sm font-medium rounded-md shadow-sm transition-colors"
+                  type="submit"
+                  className="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-medium rounded-lg text-sm"
                 >
-                  {loading ? 'Saving...' : 'Save Unit'}
+                  {loading ? 'Saving...' : editingId ? 'Update Unit' : 'Save Unit'}
                 </button>
               </div>
             </form>
           </div>
         </div>
       )}
-    </div>
-  );
-}
-
-function ProgressBar({ value }: { value: number }) {
-  const color = value <= 15 ? 'bg-red-500' : value <= 30 ? 'bg-amber-500' : 'bg-teal-500';
-  return (
-    <div className="w-28">
-      <div className="flex justify-between text-xs mb-1 font-mono">
-        <span>{value}%</span>
-      </div>
-      <div className="w-full bg-gray-100 h-1.5 rounded-full overflow-hidden">
-        <div className={`h-full ${color}`} style={{ width: `${value}%` }} />
-      </div>
     </div>
   );
 }
