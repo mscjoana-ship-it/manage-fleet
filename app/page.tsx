@@ -25,6 +25,7 @@ interface FleetUnit {
   toner_m: number | null;
   toner_y: number | null;
   toner_k: number | null;
+  waste_toner?: number | null;
   drum_life?: number | null;
   drum_c: number | null;
   drum_m: number | null;
@@ -32,6 +33,8 @@ interface FleetUnit {
   drum_k: number | null;
   error_code: string | null;
   counter_total: number;
+  counter_black?: number | null;
+  counter_color?: number | null;
   contract_start: string | null;
   contract_end: string | null;
 }
@@ -46,6 +49,7 @@ const EMPTY_FORM = {
   toner_m: 100,
   toner_y: 100,
   toner_k: 100,
+  waste_toner: 100,
   drum_c: 100,
   drum_m: 100,
   drum_y: 100,
@@ -112,6 +116,7 @@ export default function FleetPage() {
       toner_m: unit.toner_m ?? unit.toner_percentage ?? 100,
       toner_y: unit.toner_y ?? unit.toner_percentage ?? 100,
       toner_k: unit.toner_k ?? unit.toner_percentage ?? 100,
+      waste_toner: unit.waste_toner ?? 100,
       drum_c: unit.drum_c ?? unit.drum_life ?? 100,
       drum_m: unit.drum_m ?? unit.drum_life ?? 100,
       drum_y: unit.drum_y ?? unit.drum_life ?? 100,
@@ -139,6 +144,7 @@ export default function FleetPage() {
         toner_m: Number(formData.toner_m),
         toner_y: Number(formData.toner_y),
         toner_k: Number(formData.toner_k),
+        waste_toner: Number(formData.waste_toner),
         drum_c: Number(formData.drum_c),
         drum_m: Number(formData.drum_m),
         drum_y: Number(formData.drum_y),
@@ -266,7 +272,7 @@ export default function FleetPage() {
                       <span className={`px-2 py-1 rounded text-xs ${contract.color}`}>{contract.label}</span>
                     </td>
 
-                    {/* Toner CMYK Mini Bars */}
+                    {/* Toner CMYK Mini Bars + Waste Toner */}
                     <td className="p-4">
                       <div className="flex flex-col gap-1 w-28">
                         {[
@@ -283,6 +289,18 @@ export default function FleetPage() {
                             <span className="w-7 text-right text-slate-500">{t.val}%</span>
                           </div>
                         ))}
+                        {unit.waste_toner != null && (
+                          <div className="text-[11px] text-slate-500 pt-1 border-t border-slate-100 mt-0.5">
+                            Waste:{' '}
+                            <span
+                              className={`font-semibold ${
+                                unit.waste_toner <= 15 ? 'text-red-600' : 'text-slate-700'
+                              }`}
+                            >
+                              {unit.waste_toner}%
+                            </span>
+                          </div>
+                        )}
                       </div>
                     </td>
 
@@ -306,7 +324,12 @@ export default function FleetPage() {
                       </div>
                     </td>
 
-                    <td className="p-4 font-mono text-slate-700">{unit.counter_total?.toLocaleString() ?? 0}</td>
+                    {/* Billing Counters (Total / B&W / Color) */}
+                    <td className="p-4 font-mono text-xs text-slate-700 whitespace-nowrap">
+                      <div className="font-bold text-slate-800">{unit.counter_total?.toLocaleString() ?? 0}</div>
+                      <div className="text-[11px] text-slate-500">B&amp;W: {unit.counter_black?.toLocaleString() ?? 0}</div>
+                      <div className="text-[11px] text-cyan-700">Color: {unit.counter_color?.toLocaleString() ?? 0}</div>
+                    </td>
 
                     {/* Status / Error Badge */}
                     <td className="p-4">
